@@ -1,0 +1,41 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+require 'optparse'
+require 'json'
+require 'dcp'
+
+options = {verify: false}
+parser = OptionParser.new do |opts|
+  opts.banner = 'Usage: dcp-info [--verify] DIRECTORY'
+  opts.on('--verify', 'Check file presence, lengths and PKL checksums (not signatures)') { options[:verify] = true }
+  opts.on('-h', '--help') { puts opts; exit }
+end
+begin
+  parser.parse!
+  abort parser.to_s unless ARGV.size == 1
+  package = DCP.open(ARGV.first, verify: options[:verify])
+  puts JSON.pretty_generate({
+    id: package.id, standard: package.standard, checksum_verified: options[:verify],
+    compositions: package.compositions.map do |composition|
+      {
+        id: composition.id, title: composition.title,
+        duration_seconds: composition.duration_seconds.to_s,
+        encrypted: composition.encrypted?, key_ids: composition.key_ids,
+        reels: package.playback_plan(composition.id).map do |segment|
+          {
+            id: segment.reel_id, timeline_start: segment.timeline_start.to_s,
+            duration_seconds: segment.duration_seconds.to_s,
+            tracks: segment.tracks.map do |resolved|
+              {type: resolved.track.type, id: resolved.asset.id,
+               path: resolved.path.to_s, start_seconds: resolved.start_seconds.to_s,
+               duration_seconds: resolved.duration_seconds.to_s, key_id: resolved.key_id}
+            end
+          }
+        end
+      }
+    end
+  })
+rescue DCP::Error, OptionParser::ParseError, SystemCallError => e
+  warn "dcp-info: #{e.message}"
+  exit 1
+end
